@@ -1,0 +1,110 @@
+extends Node2D
+## 比分、时间、手里剑和冲刺冷却，还有每局开头结尾的大字。
+
+const FONT := preload("res://fonts/ui_font.otf")
+const INK := Color("2a1a26")
+const EMPTY := Color(0.16, 0.1, 0.15, 0.22)
+const KEYS := [
+	[["A", "D"], "跑", ["W"], "跳", ["F"], "砍", ["G"], "手里剑", ["H"], "冲刺"],
+	[["←", "→"], "跑", ["↑"], "跳", [","], "砍", ["."], "手里剑", ["/"], "冲刺"],
+]
+const PAPER := Color(1, 0.93, 0.82)
+const NAMES: Array[String] = ["红方", "蓝方"]
+
+var duel: Duel
+var bot: Bot = null
+
+
+func _draw() -> void:
+	for team in 2:
+		_side(team)
+	var left := duel.seconds_left()
+	var hurry := left <= 5 and duel.phase == Duel.Phase.FIGHT
+	_text(str(left), Vector2(640, 62), 44, Color("ff7a66") if hurry else PAPER)   # 时间刻在石碑上
+	_text("第%d局" % (duel.round_index + 1), Vector2(640, 90), 16, Color(PAPER, 0.75))
+	_keys(KEYS[0], 260)
+	var next := 0
+	if bot:
+		next = bot.level + 1
+		_text("电脑 · " + Bot.LEVELS[bot.level].name, Vector2(1020, 679), 24, PAPER)
+	else:
+		_keys(KEYS[1], 1020)
+	_keys([["P"], "换%s电脑" % Bot.LEVELS[next].name if next < Bot.LEVELS.size() else "换双人"], 640)
+	_banner()
+
+
+func _side(team: int) -> void:
+	var color: Color = Main.TEAM_COLORS[team]
+	var edge := 28.0 if team == 0 else 1252.0
+	var way := 1.0 if team == 0 else -1.0
+	for i in Duel.WINS_NEEDED:
+		var at := Vector2(edge + way * (12 + i * 32), 36)
+		draw_circle(at, 11, color if i < duel.score[team] else EMPTY, true, -1, true)
+	var f := duel.fighters[team]
+	for i in Fighter.SHURIKENS:
+		var pts: PackedVector2Array = Main.Effects.star_points(Vector2(edge + way * (12 + i * 28), 74), 11, 0.3)
+		draw_colored_polygon(pts, INK if i < f.ammo else EMPTY)
+	var ready := 1.0 - float(f.dash_wait) / Fighter.DASH_COOLDOWN
+	if f.pose.act == Pose.Act.DASH:
+		ready = 0.0
+	var x := edge + way * 72
+	_bar(x, way, 80, EMPTY)
+	_bar(x, way, 80 * ready, color if ready >= 1.0 else Color(INK, 0.6))
+
+
+## 一排键帽加说明，整排以 center_x 居中。
+func _keys(row: Array, center_x: float) -> void:
+	var width := -16.0
+	for part: Variant in row:
+		width += part.size() * 28.0 if part is Array else _width(part, 17) + 20
+	var x := center_x - width / 2
+	for part: Variant in row:
+		if part is String:
+			var w := _width(part, 17)
+			_text(part, Vector2(x + 2 + w / 2, 677), 17, Color(PAPER, 0.85))
+			x += w + 20
+			continue
+		for cap: String in part:
+			draw_rect(Rect2(x, 658, 25, 25), PAPER)
+			_text(cap, Vector2(x + 12.5, 677), 24 if cap in [",", "."] else 17, INK)
+			x += 28
+
+
+func _bar(x: float, way: float, w: float, c: Color) -> void:
+	draw_rect(Rect2(x if way > 0 else x - w, 70, w, 8), c)
+
+
+func _banner() -> void:
+	if duel.phase != Duel.Phase.FIGHT:
+		draw_rect(Rect2(400, 236, 480, 166), Color(PAPER, 0.93))
+	match duel.phase:
+		Duel.Phase.READY:
+			_big(Arena.TIER_NAMES[Arena.tier_of(duel.round_index)], INK)
+			if duel.round_index == 0:
+				_small("先赢 %d 局获胜    两边的紫门相通" % Duel.WINS_NEEDED)
+		Duel.Phase.PAUSE:
+			if duel.last_winner < 0:
+				_big("平局", INK)
+				_small(duel.last_reason)
+			else:
+				_big(NAMES[duel.last_winner] + "赢一局", Main.TEAM_COLORS[duel.last_winner])
+		Duel.Phase.OVER:
+			_big(NAMES[duel.last_winner] + "获胜", Main.TEAM_COLORS[duel.last_winner])
+			_small("按回车再来一场")
+
+
+func _big(s: String, c: Color) -> void:
+	_text(s, Vector2(640, 330), 76, c)
+
+
+func _small(s: String) -> void:
+	_text(s, Vector2(640, 378), 26, INK)
+
+
+## 居中写一行字，at 是这行底边的中点。
+func _text(s: String, at: Vector2, size: int, c: Color) -> void:
+	draw_string(FONT, at - Vector2(_width(s, size) / 2, 0), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, c)
+
+
+func _width(s: String, size: int) -> float:
+	return FONT.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
