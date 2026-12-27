@@ -13,6 +13,7 @@ const GHOSTS_KEPT := 1          ## 每人留最近几局的影子
 var phase := Phase.READY
 var phase_t := 0
 var round_index := 0           ## 从 0 数
+var tier := 0                  ## 这一局双方从哪层出场：0 上，1 中，2 下
 var frame := 0                 ## 这一局打到第几帧
 var score := [0, 0]
 var last_winner := -1          ## 上一局谁赢，-1 是平局
@@ -68,25 +69,41 @@ func _enter(p: Phase) -> void:
 	phase_t = 0
 
 
+## 按上、中、下轮着来，有影子从那层开始就跳过，免得真人和影子叠在一起。
+## 两个影子最多占两层，总有一层空着。
+func _next_tier() -> int:
+	if round_index == 0:
+		return 0
+	for i in [1, 2, 3]:
+		var t: int = (tier + i) % 3
+		if not (_ghost_starts_at(0, t) or _ghost_starts_at(1, t)):
+			return t
+	return (tier + 1) % 3
+
+
+func _ghost_starts_at(team: int, t: int) -> bool:
+	return archive[team].any(func(old: Array[Pose]) -> bool:
+		return old[0].pos.distance_to(Arena.spawn(team, t)) < 80)
+
+
 func _begin_round() -> void:
 	frame = 0
+	tier = _next_tier()
 	fallen = [false, false]
 	shurikens.clear()
 	fighters.clear()
 	ghosts.clear()
 	_tracks.clear()
 	for team in 2:
-		fighters.append(Fighter.new(Arena.spawn(team, round_index), 1 if team == 0 else -1))
+		fighters.append(Fighter.new(Arena.spawn(team, tier), 1 if team == 0 else -1))
 		var track: Array[Pose] = []
 		_tracks.append(track)
 		for old: Array[Pose] in archive[team]:
 			ghosts.append(Ghost.new(team, old))
-		if archive[team].is_empty():   # 第 1 局没有录像，影子就站在出场点
-			ghosts.append(Ghost.new(team, [fighters[team].pose.copy()] as Array[Pose]))
 	_enter(Phase.READY)
 
 
-## 这一队的影子，被打掉了就是 null。
+## 这一队的影子。第 1 局没有影子，被打掉了也没有，都是 null。
 func ghost_of(team: int) -> Ghost:
 	for g in ghosts:
 		if g.team == team and g.alive:
@@ -102,18 +119,20 @@ func can_blink(team: int) -> bool:
 func _fight(inputs: Array[FighterInput]) -> void:
 	# 1. 真人按输入走一帧，走完的样子立刻录下来；影子摆出录像里的同一帧。
 	#    瞬移只动真人，影子照样放它的录像。
+	#    瞬移那一刻，这一局已经录下的整段换成影子走过的路，再接着录真人，
+	#    所以录像从头到尾是连着的，下一局的影子不会突然跳走。
 	for team in 2:
-		var before := fighters[team].pose.pos
 		if inputs[team].blink and can_blink(team):
-			fighters[team].blink_to(ghost_of(team).pose)
+			_blink(team)
+		var before := fighters[team].pose.pos
 		fighters[team].step(inputs[team])
-		_note_jump(before, fighters[team].pose, team, false)
+		_note_warp(before, fighters[team].pose, team, false)
 		_tracks[team].append(fighters[team].pose.copy())
 	for g in ghosts:
 		if g.alive:
 			var before := g.pose.pos
 			g.show_frame(frame)
-			_note_jump(before, g.pose, g.team, true)
+			_note_warp(before, g.pose, g.team, true)
 
 	# 2. 出手的手里剑。影子也走这里，所以它扔的时机、位置和当时一样。
 	for team in 2:
@@ -153,12 +172,18 @@ func _fight(inputs: Array[FighterInput]) -> void:
 		_end_round(-1, "时间到")
 
 
-## 一帧里挪了走路走不出的距离：从屏幕一边到另一边是穿过传送门，其余是瞬移。
-func _note_jump(before: Vector2, now: Pose, team: int, is_ghost: bool) -> void:
+func _blink(team: int) -> void:
+	var g := ghost_of(team)
+	var from := fighters[team].pose.pos
+	fighters[team].blink_to(g.pose)
+	_tracks[team] = g.path.duplicate()
+	events.append(["blink", g.pose.pos, fighters[team].pose.facing, team, false, from])
+
+
+## 一帧里从屏幕一边到了另一边，就是刚穿过传送门。
+func _note_warp(before: Vector2, now: Pose, team: int, is_ghost: bool) -> void:
 	if absf(now.pos.x - before.x) > Arena.SIZE.x - 80:
 		events.append(["warp", now.pos - Vector2(0, 28), now.facing, team, is_ghost])
-	elif now.pos.distance_to(before) > 40:
-		events.append(["blink", now.pos, now.facing, team, is_ghost, before])
 
 
 func _release(p: Pose, team: int, from_ghost: bool) -> void:

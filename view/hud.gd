@@ -22,13 +22,13 @@ func _draw() -> void:
 	var hurry := left <= 5 and duel.phase == Duel.Phase.FIGHT
 	_text(str(left), Vector2(640, 62), 44, Color("ff7a66") if hurry else PAPER)   # 时间刻在石碑上
 	_text("第%d局" % (duel.round_index + 1), Vector2(640, 90), 16, Color(PAPER, 0.75))
-	_keys(KEYS[0], 260)
+	_keys(KEYS[0], 260, duel.ghost_of(0) != null)
 	var next := 0
 	if bot:
 		next = bot.level + 1
 		_text("电脑 · " + Bot.LEVELS[bot.level].name, Vector2(1020, 679), 24, PAPER)
 	else:
-		_keys(KEYS[1], 1020)
+		_keys(KEYS[1], 1020, duel.ghost_of(1) != null)
 	_keys([["P"], "换%s电脑" % Bot.LEVELS[next].name if next < Bot.LEVELS.size() else "换双人"], 640)
 	_banner()
 
@@ -49,7 +49,7 @@ func _side(team: int) -> void:
 	if duel.ghost_of(team):
 		_cooldown("瞬移", edge + way * 72, 84, way, 1.0 - float(f.blink_wait) / Fighter.BLINK_COOLDOWN, color)
 	else:
-		_cooldown("影子没了", edge + way * 72, 84, way, 0.0, color)
+		_cooldown("第2局起可用" if duel.round_index == 0 else "影子没了", edge + way * 72, 84, way, 0.0, color)
 
 
 ## 一条冷却条，满了才变成队伍的颜色，名字写在靠场内那头。
@@ -59,8 +59,8 @@ func _cooldown(title: String, x: float, y: float, way: float, ready: float, colo
 	_text(title, Vector2(x + way * (88 + _width(title, 13) / 2), y + 9), 13, Color(INK, 0.8))
 
 
-## 一排键帽加说明，整排以 center_x 居中。
-func _keys(row: Array, center_x: float) -> void:
+## 一排键帽加说明，整排以 center_x 居中。can_blink 为假时，最后一项（瞬移）变暗。
+func _keys(row: Array, center_x: float, can_blink := true) -> void:
 	const GAP := 13.0
 	var width := -GAP
 	for part: Variant in row:
@@ -70,14 +70,16 @@ func _keys(row: Array, center_x: float) -> void:
 			for cap: String in part:
 				width += _cap_width(cap) + 3
 	var x := center_x - width / 2
-	for part: Variant in row:
+	for i in row.size():
+		var part: Variant = row[i]
+		var shown := 1.0 if can_blink or i < row.size() - 2 else 0.25
 		if part is String:
 			var w := _width(part, 16)
-			_text(part, Vector2(x + 2 + w / 2, 677), 16, Color(PAPER, 0.85))
+			_text(part, Vector2(x + 2 + w / 2, 677), 16, Color(PAPER, 0.85 * shown))
 			x += w + 2 + GAP
 			continue
 		for cap: String in part:
-			draw_rect(Rect2(x, 658, _cap_width(cap), 25), PAPER)
+			draw_rect(Rect2(x, 658, _cap_width(cap), 25), Color(PAPER, shown))
 			_text(cap, Vector2(x + _cap_width(cap) / 2, 677), 24 if cap in [",", "."] else 16, INK)
 			x += _cap_width(cap) + 3
 
@@ -95,7 +97,7 @@ func _banner() -> void:
 		draw_rect(Rect2(400, 236, 480, 166), Color(PAPER, 0.93))
 	match duel.phase:
 		Duel.Phase.READY:
-			_big(Arena.TIER_NAMES[Arena.tier_of(duel.round_index)], INK)
+			_big(Arena.TIER_NAMES[duel.tier], INK)
 			if duel.round_index == 0:
 				_small("先赢 %d 局获胜    两边的紫门相通" % Duel.WINS_NEEDED)
 		Duel.Phase.PAUSE:

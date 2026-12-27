@@ -257,7 +257,7 @@ func test_timeout_and_match() -> void:
 	tick(d, "", "", Duel.PAUSE_FRAMES + 5)
 	check(d.phase == Duel.Phase.OVER and d.score == [0, 5], "先赢 5 局获胜")
 	d.rematch()
-	check(d.score == [0, 0] and d.round_index == 0 and d.ghosts.all(func(g: Ghost) -> bool: return g.track.size() == 1), "再来一场时比分和录像清空")
+	check(d.score == [0, 0] and d.round_index == 0 and d.ghosts.is_empty(), "再来一场时比分和影子清空")
 
 
 func test_spawn_rotation() -> void:
@@ -270,10 +270,28 @@ func test_spawn_rotation() -> void:
 			var p := d.fighters[team].pose.pos
 			ok = ok and p == Vector2([[195, 280, 330], [1085, 1000, 950]][team][i % 3], [300, 470, 640][i % 3])
 			for g in d.ghosts:
-				clear = clear and (i == 0 or not (g.team == team and g.track[0].body().grow(20).intersects(d.fighters[team].pose.body())))
+				clear = clear and not (g.team == team and g.track[0].body().grow(20).intersects(d.fighters[team].pose.body()))
 		tick(d, "", "", Duel.ROUND_FRAMES)
 	check(ok, "左右固定，按上、中、下轮换")
-	check(clear, "第 2 局起，开局时自己和影子不重叠")
+	check(clear, "开局时自己和影子不重叠")
+
+
+## 瞬移过的录像从旧影子那层开始，出场层要跳过它。
+func test_spawn_avoids_ghosts() -> void:
+	var d := second_round()
+	var tiers := [0, d.tier]
+	for i in 4:                       # 第 2 到第 5 局，红方每局都瞬移，蓝方不瞬移
+		tick(d, "B")
+		tick(d, "", "", Duel.ROUND_FRAMES)
+		to_fight(d)
+		tiers.append(d.tier)
+	check(d.ghost_of(0).track[0].pos.y == 300.0, "红方连着瞬移，影子一直从上层开始")
+	check(tiers == [0, 1, 2, 1, 2, 1], "出场层跳过上层，在中、下层之间换")
+
+
+func _apart_from_ghosts(d: Duel) -> bool:
+	return d.ghosts.all(func(g: Ghost) -> bool:
+		return not g.track[0].body().grow(20).intersects(d.fighters[g.team].pose.body()))
 
 
 func test_replay_is_exact() -> void:
@@ -393,7 +411,7 @@ func test_ghost_count() -> void:
 		to_fight(d)
 		counts.append(d.ghosts.filter(func(g: Ghost) -> bool: return g.team == 0).size())
 		tick(d, "", "", Duel.ROUND_FRAMES)
-	check(counts == [1, 1, 1, 1], "每人每局 1 个影子")
+	check(counts == [0, 1, 1, 1], "第 1 局没有影子，之后每人 1 个")
 	to_fight(d)
 	check(d.ghosts[0].track[0].pos.y == 300.0, "留下的是上一局")
 
@@ -412,16 +430,28 @@ func test_ghost_count() -> void:
 
 # ---- 瞬移 ----
 
+## 第 1 局两人站着不动直到时间到，打到第 2 局：影子一直站在上层出场点。
+func second_round() -> Duel:
+	var d := new_duel()
+	tick(d, "", "", Duel.ROUND_FRAMES)
+	to_fight(d)
+	return d
+
+
 func test_blink() -> void:
 	var home := Vector2(195, 300)
 	var d := new_duel()
-	check(d.ghost_of(0).pose.pos == home and d.ghost_of(1).pose.pos == Vector2(1085, 300), "第 1 局影子站在出场点")
+	place(d, Vector2(300, 640), Vector2(1000, 640))
+	tick(d, "B", "B", 5)
+	check(d.ghosts.is_empty() and d.fighters[0].pose.pos == Vector2(300, 640) and d.fighters[1].pose.pos == Vector2(1000, 640), "第 1 局没有影子，按瞬移没反应")
+
+	d = second_round()
 	place(d, Vector2(300, 640), Vector2(1000, 640))
 	tick(d, "R", "", 10)
 	var facing := d.fighters[0].pose.facing
 	tick(d, "B")
 	var me := d.fighters[0]
-	check(me.pose.pos == home and me.vel.x == 0 and me.pose.grounded and me.pose.facing == facing, "瞬移到影子的位置，速度清零")
+	check(me.pose.pos == home and me.vel.x == 0 and me.pose.grounded and me.pose.facing == facing, "第 2 局起能瞬移到影子的位置，速度清零")
 	check(d.ghost_of(0).pose.pos == home, "影子留在原处，不换位置")
 
 	place(d, Vector2(300, 640), Vector2(1000, 640))
@@ -430,13 +460,7 @@ func test_blink() -> void:
 	tick(d, "B")
 	check(me.pose.pos == home, "满 1 秒又能瞬移")
 
-	d = new_duel()
-	place(d, Vector2(300, 640), Vector2(1000, 640))
-	d.ghost_of(0).alive = false
-	tick(d, "B", "", 5)
-	check(d.fighters[0].pose.pos == Vector2(300, 640), "影子没了，按了没反应")
-
-	d = new_duel()
+	d = second_round()
 	place(d, Vector2(660, 300), home + Vector2(40, 0))
 	tick(d, "", "LS")
 	tick(d, "", "", 10)
@@ -447,44 +471,121 @@ func test_blink() -> void:
 
 func test_blink_blocked_while_busy() -> void:
 	for act: String in ["S", "T", "D"]:
-		var d := new_duel()
+		var d := second_round()
 		place(d, Vector2(300, 640), Vector2(1000, 470))
 		tick(d, act)
-		var ok := true
+		var ok := d.fighters[0].busy()
 		while d.fighters[0].busy():
 			tick(d, "B")
 			ok = ok and d.fighters[0].pose.pos.y == 640.0
 		tick(d, "", "", 10)
-		check(ok and d.fighters[0].pose.pos.y == 640.0, "%s中不能瞬移，做完也不会补上" % {S = "出刀", T = "扔镖", D = "冲刺"}[act])
+		ok = ok and d.fighters[0].pose.pos.y == 640.0
+		tick(d, "B")
+		check(ok and d.fighters[0].pose.pos.y == 300.0, "%s中不能瞬移，做完也不会补上，再按才行" % {S = "出刀", T = "扔镖", D = "冲刺"}[act])
 
 
-## 录一局带跑、跳、瞬移的，下一局再边打边瞬移，影子必须照样放录像。
+## 录一局带跑、跳的，下一局边放边瞬移，影子必须照样放录像。
 func test_blink_leaves_ghost_alone() -> void:
 	var d := new_duel()
-	place(d, Vector2(300, 640), Vector2(1000, 470))
-	var script := func(f: int) -> String:
-		return "B" if f == 30 else ("RJ" if f == 50 else ("Rj" if f > 50 and f < 90 else "R"))
 	var seen: Array[Pose] = []
 	for f in 90:
-		tick(d, script.call(f))
+		tick(d, "RJ" if f == 50 else ("Rj" if f > 50 else "R"))
 		seen.append(d.fighters[0].pose.copy())
-	check(seen[29].pos.y == 640.0 and seen[30].pos.distance_to(Vector2(195, 300)) < 8, "录像录下了瞬移后的位置")
-	while d.phase == Duel.Phase.FIGHT:
-		tick(d)
+	tick(d, "", "", Duel.ROUND_FRAMES)
 	to_fight(d)
 	var same := true
 	var blinks := 0
 	var at_ghost := true
 	for f in 90:
 		var target := d.ghost_of(0).pose.pos
-		var blink := f % 25 == 24 and d.can_blink(0)
+		var blink := f % 70 == 15
 		tick(d, "B" if blink else "")
 		if blink:
 			blinks += 1
 			at_ghost = at_ghost and d.fighters[0].pose.pos.distance_to(target) < 2
 		same = same and d.ghost_of(0).pose.same_as(seen[f])
-	check(blinks == 1 and at_ghost, "放录像途中也能瞬移过去")
-	check(same, "瞬移不影响影子，它照样放完录像，连上一局的瞬移也重演")
+	check(blinks == 2 and at_ghost, "放录像途中也能瞬移过去")
+	check(same, "瞬移不影响影子，它照样放完录像")
+
+
+## 瞬移那一刻，之前录的整段换成影子走过的路；一局瞬移两次就换两次。
+func test_blink_rewrites_recording() -> void:
+	var d := new_duel()
+	tick(d, "R", "", 60)                       # 第 1 局只打 1 秒，第 2 局影子放完后会站着
+	win_round(d, 0)
+	to_fight(d)
+	place(d, Vector2(300, 640), Vector2(1000, 470))
+	var shade: Array[Pose] = []
+	var me: Array[Pose] = []
+	var first := 40
+	var second := 160                          # 这时影子早就放完录像，在站着
+	for f in 200:
+		tick(d, "B" if f in [first, second] else "L")
+		shade.append(d.ghost_of(0).pose.copy())
+		me.append(d.fighters[0].pose.copy())
+		var track: Array[Pose] = d._tracks[0]
+		if f == 100:
+			check(_matches(track, shade, 0, first) and _matches(track, me, first, 101), "瞬移后，前一段录像换成影子走过的路，后面接着录本人")
+	var ghost := d.ghost_of(0)
+	check(ghost.track.size() < second, "第二次瞬移时影子已经放完录像")
+	check(_matches(d._tracks[0], shade, 0, second) and _matches(d._tracks[0], me, second, 200), "再瞬移一次就再换一次，影子站着不动的那段也算")
+
+
+func _matches(track: Array[Pose], want: Array[Pose], from: int, to: int) -> bool:
+	for f in range(from, to):
+		if not track[f].same_as(want[f]):
+			return false
+	return track.size() >= to
+
+
+## 乱打很多局，每条录像都要连续，而且和这一局一样长。
+func test_recordings_are_continuous() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 21
+	var tracks := 0
+	var jumps := 0
+	var wrong_length := 0
+	var gates := 0
+	var blinks := 0
+	var ghost_blinks := 0
+	var overlaps := 0
+	var uneven := 0
+	for game in 10:
+		var d := new_duel()
+		var held := ["", ""]
+		while d.phase != Duel.Phase.OVER and d.round_index < 14:
+			var was := d.phase
+			if was == Duel.Phase.READY and d.phase_t == 0:
+				overlaps += int(not _apart_from_ghosts(d))
+				uneven += int(d.fighters[0].pose.pos.y != d.fighters[1].pose.pos.y)
+			for team in 2:
+				if rng.randf() < 0.1:
+					held[team] = ["R", "L", "Rj", "Lj", ""][rng.randi() % 5]
+			var press := func() -> String: return ["J", "D", "B", "B", "T", "S", "", "", "", "", "", "", "", "", "", "", "", "", "", ""][rng.randi() % 20]
+			tick(d, held[0] + press.call(), held[1] + press.call())
+			for e in d.events:
+				if e[0] == "blink":
+					blinks += int(not e[4])
+					ghost_blinks += int(e[4])
+			if d.phase == Duel.Phase.PAUSE and was == Duel.Phase.FIGHT:
+				for team in 2:
+					var track: Array[Pose] = d.archive[team].back()
+					tracks += 1
+					wrong_length += int(track.size() != d.frame)
+					for f in range(1, track.size()):
+						var a := track[f - 1]
+						var b := track[f]
+						if a.pos.distance_to(b.pos) <= 25:
+							continue
+						if absf(a.pos.x - b.pos.x) > Arena.SIZE.x - 80 and Arena.fits_gate(a.body()):   # 进门前正对着门
+							gates += 1
+						else:
+							jumps += 1
+	check(tracks > 80 and blinks > 80 and gates > 10, "乱打出 %d 条录像，其间瞬移 %d 次，录下穿门 %d 次" % [tracks, blinks, gates])
+	check(jumps == 0, "除了穿传送门，录像相邻两帧不会跳开（跳开 %d 处）" % jumps)
+	check(wrong_length == 0, "录像长度等于这一局的帧数")
+	check(ghost_blinks == 0, "影子没有瞬移效果")
+	check(overlaps == 0 and uneven == 0, "不管怎么瞬移，开局都不和影子重叠，双方总在同一层")
 
 
 func test_ghost_lands_after_replay() -> void:
@@ -538,7 +639,7 @@ func test_bot_reaction_time() -> void:
 		var early := 0
 		var late := 0
 		for seed_value in 8:
-			var duels: Array[Duel] = [new_duel(), new_duel()]
+			var duels: Array[Duel] = [second_round(), second_round()]   # 第 2 局才有影子，才能瞬移
 			var bots: Array[Bot] = [Bot.new(1, level, seed_value), Bot.new(1, level, seed_value)]
 			for d in duels:
 				place(d, Vector2(200, 640), Vector2(1100, 640))

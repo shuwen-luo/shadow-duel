@@ -35,11 +35,10 @@ func on_event(e: Array, team_color: Color) -> void:
 			_burst(at - Vector2(0, 28), 18, Color(NinjaView.INK, 0.4), 240, 0, 0.6)
 			_burst(at - Vector2(0, 34), 8, Color(team_color, 0.6), 200, 2, 0.6)
 		"blink":
-			var strength := 0.4 if e[4] else 1.0
 			var from: Vector2 = e[5]
-			_streaks.append({a = from - Vector2(0, 28), b = at - Vector2(0, 28), color = Color(team_color, strength), life = 1.0})
-			_burst(from - Vector2(0, 28), 14, Color(NinjaView.INK, 0.6 * strength), 170, -3, 0.45)
-			_burst(at - Vector2(0, 28), 12, Color(team_color, strength), 240, 0, 0.4)
+			_streaks.append({a = from - Vector2(0, 28), b = at - Vector2(0, 28), color = team_color, life = 1.0})
+			_burst(from - Vector2(0, 28), 14, Color(NinjaView.INK, 0.6), 170, -3, 0.45)
+			_burst(at - Vector2(0, 28), 12, team_color, 240, 0, 0.4)
 		"warp":
 			_flash = 1.0
 			_burst(at, 10, Color(GATE, 0.8), 260, 0, 0.45)

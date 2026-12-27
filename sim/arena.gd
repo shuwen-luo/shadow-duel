@@ -34,14 +34,9 @@ const TIER_NAMES: Array[String] = ["上层", "中层", "下层"]
 const SPAWNS: Array[Vector2] = [Vector2(195, 300), Vector2(280, 470), Vector2(330, 640)]
 
 
-## 第 round_index 局（从 0 数）的出场层：0 上，1 中，2 下，轮着来。
-static func tier_of(round_index: int) -> int:
-	return round_index % 3
-
-
-## 出场点，指脚底中心。team 0 固定在左，1 固定在右。
-static func spawn(team: int, round_index: int) -> Vector2:
-	var at := SPAWNS[tier_of(round_index)]
+## 出场点，指脚底中心。tier：0 上，1 中，2 下。team 0 固定在左，1 固定在右。
+static func spawn(team: int, tier: int) -> Vector2:
+	var at := SPAWNS[tier]
 	return at if team == 0 else Vector2(SIZE.x - at.x, at.y)
 
 
