@@ -5,8 +5,8 @@ const FONT := preload("res://fonts/ui_font.otf")
 const INK := Color("2a1a26")
 const EMPTY := Color(0.16, 0.1, 0.15, 0.22)
 const KEYS := [
-	[["A", "D"], "跑", ["W"], "跳", ["F"], "砍", ["G"], "手里剑", ["H"], "冲刺"],
-	[["←", "→"], "跑", ["↑"], "跳", [","], "砍", ["."], "手里剑", ["/"], "冲刺"],
+	[["A", "D"], "跑", ["W"], "跳", ["J"], "砍", ["I"], "手里剑", ["H"], "冲刺", ["S"], "瞬移"],
+	[["←", "→"], "跑", ["↑"], "跳", [","], "砍", ["."], "手里剑", ["/"], "冲刺", ["↓"], "瞬移"],
 ]
 const PAPER := Color(1, 0.93, 0.82)
 const NAMES: Array[String] = ["红方", "蓝方"]
@@ -44,34 +44,50 @@ func _side(team: int) -> void:
 	for i in Fighter.SHURIKENS:
 		var pts: PackedVector2Array = Main.Effects.star_points(Vector2(edge + way * (12 + i * 28), 74), 11, 0.3)
 		draw_colored_polygon(pts, INK if i < f.ammo else EMPTY)
-	var ready := 1.0 - float(f.dash_wait) / Fighter.DASH_COOLDOWN
-	if f.pose.act == Pose.Act.DASH:
-		ready = 0.0
-	var x := edge + way * 72
-	_bar(x, way, 80, EMPTY)
-	_bar(x, way, 80 * ready, color if ready >= 1.0 else Color(INK, 0.6))
+	var dash := 0.0 if f.pose.act == Pose.Act.DASH else 1.0 - float(f.dash_wait) / Fighter.DASH_COOLDOWN
+	_cooldown("冲刺", edge + way * 72, 66, way, dash, color)
+	if duel.ghost_of(team):
+		_cooldown("瞬移", edge + way * 72, 84, way, 1.0 - float(f.blink_wait) / Fighter.BLINK_COOLDOWN, color)
+	else:
+		_cooldown("影子没了", edge + way * 72, 84, way, 0.0, color)
+
+
+## 一条冷却条，满了才变成队伍的颜色，名字写在靠场内那头。
+func _cooldown(title: String, x: float, y: float, way: float, ready: float, color: Color) -> void:
+	_bar(x, y, way, 80, EMPTY)
+	_bar(x, y, way, 80 * ready, color if ready >= 1.0 else Color(INK, 0.6))
+	_text(title, Vector2(x + way * (88 + _width(title, 13) / 2), y + 9), 13, Color(INK, 0.8))
 
 
 ## 一排键帽加说明，整排以 center_x 居中。
 func _keys(row: Array, center_x: float) -> void:
-	var width := -16.0
+	const GAP := 13.0
+	var width := -GAP
 	for part: Variant in row:
-		width += part.size() * 28.0 if part is Array else _width(part, 17) + 20
+		if part is String:
+			width += _width(part, 16) + 2 + GAP
+		else:
+			for cap: String in part:
+				width += _cap_width(cap) + 3
 	var x := center_x - width / 2
 	for part: Variant in row:
 		if part is String:
-			var w := _width(part, 17)
-			_text(part, Vector2(x + 2 + w / 2, 677), 17, Color(PAPER, 0.85))
-			x += w + 20
+			var w := _width(part, 16)
+			_text(part, Vector2(x + 2 + w / 2, 677), 16, Color(PAPER, 0.85))
+			x += w + 2 + GAP
 			continue
 		for cap: String in part:
-			draw_rect(Rect2(x, 658, 25, 25), PAPER)
-			_text(cap, Vector2(x + 12.5, 677), 24 if cap in [",", "."] else 17, INK)
-			x += 28
+			draw_rect(Rect2(x, 658, _cap_width(cap), 25), PAPER)
+			_text(cap, Vector2(x + _cap_width(cap) / 2, 677), 24 if cap in [",", "."] else 16, INK)
+			x += _cap_width(cap) + 3
 
 
-func _bar(x: float, way: float, w: float, c: Color) -> void:
-	draw_rect(Rect2(x if way > 0 else x - w, 70, w, 8), c)
+func _cap_width(cap: String) -> float:
+	return maxf(25, _width(cap, 16) + 12)
+
+
+func _bar(x: float, y: float, way: float, w: float, c: Color) -> void:
+	draw_rect(Rect2(x if way > 0 else x - w, y, w, 8), c)
 
 
 func _banner() -> void:

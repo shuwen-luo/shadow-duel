@@ -62,6 +62,7 @@ func _read(prefix: String) -> FighterInput:
 	i.slash = Input.is_action_just_pressed(prefix + "slash")
 	i.throw = Input.is_action_just_pressed(prefix + "throw")
 	i.dash = Input.is_action_just_pressed(prefix + "dash")
+	i.blink = Input.is_action_just_pressed(prefix + "blink")
 	return i
 
 

@@ -10,6 +10,7 @@ const GRAVITY_DOWN := 2500.0
 const FALL_MAX := 1000.0
 const DASH_SPEED := 860.0
 const DASH_COOLDOWN := 66   ## 从冲刺结束开始算
+const BLINK_COOLDOWN := 60  ## 瞬移的冷却
 const SHURIKENS := 2
 const COYOTE := 5           ## 离开平台边缘后还能起跳的帧数
 const BUFFER := 7           ## 提前按键也算数的帧数
@@ -19,6 +20,7 @@ var pose := Pose.new()
 var vel := Vector2.ZERO
 var ammo := SHURIKENS
 var dash_wait := 0
+var blink_wait := 0
 
 var _coyote := 0
 var _want := {"jump": 0, "slash": 0, "throw": 0, "dash": 0}
@@ -36,14 +38,25 @@ func copy() -> Fighter:
 	f.vel = vel
 	f.ammo = ammo
 	f.dash_wait = dash_wait
+	f.blink_wait = blink_wait
 	f._coyote = _coyote
 	f._want = _want.duplicate()
 	return f
 
 
+## 瞬移到影子的位置，速度清零，朝向不变。能不能瞬移由 Duel 判断。
+func blink_to(shade: Pose) -> void:
+	pose.pos = shade.pos
+	pose.grounded = shade.grounded
+	vel = Vector2.ZERO
+	_coyote = 0
+	blink_wait = BLINK_COOLDOWN
+
+
 func step(inp: FighterInput) -> void:
 	_remember(inp)
 	dash_wait = maxi(dash_wait - 1, 0)
+	blink_wait = maxi(blink_wait - 1, 0)
 	_advance_action()
 	_start_action(inp)
 	if pose.act == Pose.Act.DASH:

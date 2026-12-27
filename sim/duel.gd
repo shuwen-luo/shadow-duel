@@ -24,7 +24,7 @@ var ghosts: Array[Ghost] = []
 var shurikens: Array[Shuriken] = []
 var archive := [[], []]        ## 每队最近几局的录像，旧的在前
 
-## 这一帧发生的事，只给画面用：[名字, 位置, 朝向, 队伍, 是不是影子]
+## 这一帧发生的事，只给画面用：[名字, 位置, 朝向, 队伍, 是不是影子]，瞬移多一项：从哪来
 var events: Array[Array] = []
 
 var _tracks: Array = []        ## 这一局正在录的两条录像
@@ -81,23 +81,39 @@ func _begin_round() -> void:
 		_tracks.append(track)
 		for old: Array[Pose] in archive[team]:
 			ghosts.append(Ghost.new(team, old))
+		if archive[team].is_empty():   # 第 1 局没有录像，影子就站在出场点
+			ghosts.append(Ghost.new(team, [fighters[team].pose.copy()] as Array[Pose]))
 	_enter(Phase.READY)
+
+
+## 这一队的影子，被打掉了就是 null。
+func ghost_of(team: int) -> Ghost:
+	for g in ghosts:
+		if g.team == team and g.alive:
+			return g
+	return null
+
+
+## 影子还在、冷却好了、不在出刀、扔镖、冲刺，才能瞬移。
+func can_blink(team: int) -> bool:
+	return ghost_of(team) != null and fighters[team].blink_wait == 0 and not fighters[team].busy()
 
 
 func _fight(inputs: Array[FighterInput]) -> void:
 	# 1. 真人按输入走一帧，走完的样子立刻录下来；影子摆出录像里的同一帧。
+	#    瞬移只动真人，影子照样放它的录像。
 	for team in 2:
 		var before := fighters[team].pose.pos
+		if inputs[team].blink and can_blink(team):
+			fighters[team].blink_to(ghost_of(team).pose)
 		fighters[team].step(inputs[team])
-		_note_warp(before, fighters[team].pose, team, false)
+		_note_jump(before, fighters[team].pose, team, false)
 		_tracks[team].append(fighters[team].pose.copy())
 	for g in ghosts:
 		if g.alive:
 			var before := g.pose.pos
 			g.show_frame(frame)
-			_note_warp(before, g.pose, g.team, true)
-			if not g.alive:
-				events.append(["ghost_end", g.pose.pos, g.pose.facing, g.team, true])
+			_note_jump(before, g.pose, g.team, true)
 
 	# 2. 出手的手里剑。影子也走这里，所以它扔的时机、位置和当时一样。
 	for team in 2:
@@ -137,10 +153,12 @@ func _fight(inputs: Array[FighterInput]) -> void:
 		_end_round(-1, "时间到")
 
 
-## 一帧里横移了大半个屏幕，就是刚穿过传送门。
-func _note_warp(before: Vector2, now: Pose, team: int, is_ghost: bool) -> void:
-	if absf(now.pos.x - before.x) > Arena.SIZE.x / 2:
+## 一帧里挪了走路走不出的距离：从屏幕一边到另一边是穿过传送门，其余是瞬移。
+func _note_jump(before: Vector2, now: Pose, team: int, is_ghost: bool) -> void:
+	if absf(now.pos.x - before.x) > Arena.SIZE.x - 80:
 		events.append(["warp", now.pos - Vector2(0, 28), now.facing, team, is_ghost])
+	elif now.pos.distance_to(before) > 40:
+		events.append(["blink", now.pos, now.facing, team, is_ghost, before])
 
 
 func _release(p: Pose, team: int, from_ghost: bool) -> void:

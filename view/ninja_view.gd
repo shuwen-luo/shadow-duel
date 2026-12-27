@@ -36,10 +36,10 @@ func follow(p: Pose) -> void:
 	_clock += 1.0 / 60.0
 	var moved := pose.pos - _last
 	_last = pose.pos
-	if absf(moved.x) > Arena.SIZE.x / 2:   # 穿过传送门：围巾跟着整条过去
+	if moved.length() > 40:   # 穿过传送门或瞬移：围巾跟着整条过去
 		for i in SCARF_LINKS:
-			_scarf[i].x += moved.x
-		moved.x = 0
+			_scarf[i] += moved
+		moved = Vector2.ZERO
 	_stride += absf(moved.x) / 21.0
 	_blow_scarf()
 	_brush.queue_redraw()

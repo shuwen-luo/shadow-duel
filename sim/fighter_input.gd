@@ -7,3 +7,4 @@ var jump_held := false   ## 一直按着，跳得更高
 var slash := false
 var throw := false
 var dash := false
+var blink := false       ## 瞬移到自己影子的位置

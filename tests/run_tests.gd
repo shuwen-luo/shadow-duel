@@ -31,6 +31,7 @@ func keys(text := "") -> FighterInput:
 	i.slash = text.contains("S")
 	i.throw = text.contains("T")
 	i.dash = text.contains("D")
+	i.blink = text.contains("B")
 	return i
 
 
@@ -69,8 +70,8 @@ func win_round(d: Duel, winner: int) -> void:
 
 func test_keys() -> void:
 	var want := {
-		p1_left = KEY_A, p1_right = KEY_D, p1_jump = KEY_W, p1_slash = KEY_F, p1_throw = KEY_G, p1_dash = KEY_H,
-		p2_left = KEY_LEFT, p2_right = KEY_RIGHT, p2_jump = KEY_UP, p2_slash = KEY_COMMA, p2_throw = KEY_PERIOD, p2_dash = KEY_SLASH,
+		p1_left = KEY_A, p1_right = KEY_D, p1_jump = KEY_W, p1_slash = KEY_J, p1_throw = KEY_I, p1_dash = KEY_H, p1_blink = KEY_S,
+		p2_left = KEY_LEFT, p2_right = KEY_RIGHT, p2_jump = KEY_UP, p2_slash = KEY_COMMA, p2_throw = KEY_PERIOD, p2_dash = KEY_SLASH, p2_blink = KEY_DOWN,
 		switch_foe = KEY_P, rematch = KEY_ENTER,
 	}
 	var ok := true
@@ -80,7 +81,7 @@ func test_keys() -> void:
 		e.pressed = true
 		for other: String in want:
 			ok = ok and InputMap.event_is_action(e, other) == (other == name)
-	check(ok, "14 个键各管各的，没有重复")
+	check(ok, "16 个键各管各的，没有重复")
 
 
 func test_slash_kills() -> void:
@@ -256,7 +257,7 @@ func test_timeout_and_match() -> void:
 	tick(d, "", "", Duel.PAUSE_FRAMES + 5)
 	check(d.phase == Duel.Phase.OVER and d.score == [0, 5], "先赢 5 局获胜")
 	d.rematch()
-	check(d.score == [0, 0] and d.ghosts.is_empty() and d.round_index == 0, "再来一场时比分和影子清空")
+	check(d.score == [0, 0] and d.round_index == 0 and d.ghosts.all(func(g: Ghost) -> bool: return g.track.size() == 1), "再来一场时比分和录像清空")
 
 
 func test_spawn_rotation() -> void:
@@ -269,10 +270,10 @@ func test_spawn_rotation() -> void:
 			var p := d.fighters[team].pose.pos
 			ok = ok and p == Vector2([[195, 280, 330], [1085, 1000, 950]][team][i % 3], [300, 470, 640][i % 3])
 			for g in d.ghosts:
-				clear = clear and not (g.team == team and g.track[0].body().grow(20).intersects(d.fighters[team].pose.body()))
+				clear = clear and (i == 0 or not (g.team == team and g.track[0].body().grow(20).intersects(d.fighters[team].pose.body())))
 		tick(d, "", "", Duel.ROUND_FRAMES)
 	check(ok, "左右固定，按上、中、下轮换")
-	check(clear, "开局时自己和影子不重叠")
+	check(clear, "第 2 局起，开局时自己和影子不重叠")
 
 
 func test_replay_is_exact() -> void:
@@ -310,21 +311,19 @@ func test_replay_is_exact() -> void:
 		d.ghosts.assign([ghost])
 		var same := true
 		var rethrown: Array[Array] = []
-		var gone_at := -1
 		for f in length + 5:
 			d.fighters[0].pose.pos = Vector2(640, -5000)
 			d.fighters[1].pose.pos = Vector2(640, -5000)
 			tick(d)
-			if ghost.alive:
+			if f < length:
 				same = same and ghost.pose.same_as(seen[team][f])
-			elif gone_at < 0:
-				gone_at = f
 			for e in d.events:
 				if e[0] == "throw":
 					rethrown.append([d.frame, e[1], e[2], e[3]])
 		var name: String = ["红方", "蓝方"][team]
 		check(same, name + "影子每一帧的位置、朝向、动作都和录像相同")
-		check(gone_at == length, name + "影子演到上一局结束的那一帧消失")
+		var end: Pose = seen[team].back()
+		check(ghost.alive and ghost.pose.pos == end.pos and ghost.pose.act == Pose.Act.IDLE, name + "影子放完录像站在原地，不消失")
 		check(rethrown == throws.filter(func(t: Array) -> bool: return t[3] == team), name + "影子扔手里剑的时间和位置相同")
 		if team == 0:
 			# 重开同一份录像，再看另一队
@@ -394,7 +393,7 @@ func test_ghost_count() -> void:
 		to_fight(d)
 		counts.append(d.ghosts.filter(func(g: Ghost) -> bool: return g.team == 0).size())
 		tick(d, "", "", Duel.ROUND_FRAMES)
-	check(counts == [0, 1, 1, 1], "每人最多 1 个影子")
+	check(counts == [1, 1, 1, 1], "每人每局 1 个影子")
 	to_fight(d)
 	check(d.ghosts[0].track[0].pos.y == 300.0, "留下的是上一局")
 
@@ -408,7 +407,97 @@ func test_ghost_count() -> void:
 	var blue := d.ghosts[1]
 	check(red.alive and not blue.alive, "上一局第 %d 帧红砍死蓝，影子在同一帧重演这一刀" % length)
 	tick(d)
-	check(not red.alive and d.phase == Duel.Phase.FIGHT, "录像放完，赢的那个影子也消失")
+	check(red.alive and red.pose.act == Pose.Act.IDLE and d.phase == Duel.Phase.FIGHT, "录像放完，赢的那个影子收刀站着")
+
+
+# ---- 瞬移 ----
+
+func test_blink() -> void:
+	var home := Vector2(195, 300)
+	var d := new_duel()
+	check(d.ghost_of(0).pose.pos == home and d.ghost_of(1).pose.pos == Vector2(1085, 300), "第 1 局影子站在出场点")
+	place(d, Vector2(300, 640), Vector2(1000, 640))
+	tick(d, "R", "", 10)
+	var facing := d.fighters[0].pose.facing
+	tick(d, "B")
+	var me := d.fighters[0]
+	check(me.pose.pos == home and me.vel.x == 0 and me.pose.grounded and me.pose.facing == facing, "瞬移到影子的位置，速度清零")
+	check(d.ghost_of(0).pose.pos == home, "影子留在原处，不换位置")
+
+	place(d, Vector2(300, 640), Vector2(1000, 640))
+	tick(d, "B", "", 59)
+	check(me.pose.pos == Vector2(300, 640), "冷却 1 秒内怎么按都没反应")
+	tick(d, "B")
+	check(me.pose.pos == home, "满 1 秒又能瞬移")
+
+	d = new_duel()
+	place(d, Vector2(300, 640), Vector2(1000, 640))
+	d.ghost_of(0).alive = false
+	tick(d, "B", "", 5)
+	check(d.fighters[0].pose.pos == Vector2(300, 640), "影子没了，按了没反应")
+
+	d = new_duel()
+	place(d, Vector2(660, 300), home + Vector2(40, 0))
+	tick(d, "", "LS")
+	tick(d, "", "", 10)
+	place(d, Vector2(300, 640), Vector2(1000, 640))
+	tick(d, "B", "", 5)
+	check(d.ghost_of(0) == null and d.fighters[0].pose.pos == Vector2(300, 640), "影子被砍掉后，这一局不能再瞬移")
+
+
+func test_blink_blocked_while_busy() -> void:
+	for act: String in ["S", "T", "D"]:
+		var d := new_duel()
+		place(d, Vector2(300, 640), Vector2(1000, 470))
+		tick(d, act)
+		var ok := true
+		while d.fighters[0].busy():
+			tick(d, "B")
+			ok = ok and d.fighters[0].pose.pos.y == 640.0
+		tick(d, "", "", 10)
+		check(ok and d.fighters[0].pose.pos.y == 640.0, "%s中不能瞬移，做完也不会补上" % {S = "出刀", T = "扔镖", D = "冲刺"}[act])
+
+
+## 录一局带跑、跳、瞬移的，下一局再边打边瞬移，影子必须照样放录像。
+func test_blink_leaves_ghost_alone() -> void:
+	var d := new_duel()
+	place(d, Vector2(300, 640), Vector2(1000, 470))
+	var script := func(f: int) -> String:
+		return "B" if f == 30 else ("RJ" if f == 50 else ("Rj" if f > 50 and f < 90 else "R"))
+	var seen: Array[Pose] = []
+	for f in 90:
+		tick(d, script.call(f))
+		seen.append(d.fighters[0].pose.copy())
+	check(seen[29].pos.y == 640.0 and seen[30].pos.distance_to(Vector2(195, 300)) < 8, "录像录下了瞬移后的位置")
+	while d.phase == Duel.Phase.FIGHT:
+		tick(d)
+	to_fight(d)
+	var same := true
+	var blinks := 0
+	var at_ghost := true
+	for f in 90:
+		var target := d.ghost_of(0).pose.pos
+		var blink := f % 25 == 24 and d.can_blink(0)
+		tick(d, "B" if blink else "")
+		if blink:
+			blinks += 1
+			at_ghost = at_ghost and d.fighters[0].pose.pos.distance_to(target) < 2
+		same = same and d.ghost_of(0).pose.same_as(seen[f])
+	check(blinks == 1 and at_ghost, "放录像途中也能瞬移过去")
+	check(same, "瞬移不影响影子，它照样放完录像，连上一局的瞬移也重演")
+
+
+func test_ghost_lands_after_replay() -> void:
+	var up := still(Vector2(500, 350), 1, 20)
+	for p in up:
+		p.grounded = false
+		p.act = Pose.Act.AIR
+	var d := with_ghosts([Ghost.new(0, up)])
+	place(d, Vector2(300, 640), Vector2(1000, 470))
+	tick(d, "", "", 20)
+	check(d.ghost_of(0).pose.pos.y == 350.0, "录像没放完时照录像摆")
+	tick(d, "", "", 60)
+	check(d.ghost_of(0).pose.pos == Vector2(500, 640) and d.ghost_of(0).pose.act == Pose.Act.IDLE, "录像停在半空时，影子直直落到地上站着")
 
 
 ## 影子砍中的那一刻必须在录像里，不然它会在出刀前消失。
@@ -458,14 +547,31 @@ func test_bot_reaction_time() -> void:
 				var pressed := []
 				for i in 2:
 					var k := bots[i].think(duels[i])
-					pressed.append([k.move, k.jump, k.jump_held, k.slash, k.throw, k.dash])
-					duels[i].step([keys("R" if i == 0 or f < SPLIT else "LJ"), k] as Array[FighterInput])
+					pressed.append([k.move, k.jump, k.jump_held, k.slash, k.throw, k.dash, k.blink])
+					duels[i].step([keys("R" if i == 0 or f < SPLIT else "LB"), k] as Array[FighterInput])
 				if pressed[0] != pressed[1]:
 					if f <= SPLIT + react:
 						early += 1
 					else:
 						late += 1
 		check(early == 0 and late > 0, "%s电脑要过 %d 帧才对你的动作有反应" % [Bot.LEVELS[level].name, react])
+
+
+## 对手站着不动时，电脑不能停在下面干等到时间结束。
+func test_bot_does_not_stall() -> void:
+	for level in Bot.LEVELS.size():
+		var rounds := 0
+		var draws := 0
+		for seed_value in 4:
+			var d := Duel.new()
+			var bot := Bot.new(1, level, 100 + seed_value)
+			while d.phase != Duel.Phase.OVER and d.round_index < 12:
+				var was := d.phase
+				d.step([keys(), bot.think(d)] as Array[FighterInput])
+				if d.phase == Duel.Phase.PAUSE and was == Duel.Phase.FIGHT:
+					rounds += 1
+					draws += int(d.last_winner < 0)
+		check(draws * 20 <= rounds, "%s电脑不会干等（%d 局里 %d 局平）" % [Bot.LEVELS[level].name, rounds, draws])
 
 
 func test_bot_dodges_shuriken() -> void:

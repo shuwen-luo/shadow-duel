@@ -7,11 +7,12 @@ class_name Bot
 
 ## 三档强弱：
 ## react 反应时间（帧）；rethink 每隔几帧重新想一次；misjudge 看错距离最多多少像素；
-## rest 出招后至少、至多歇几帧才再出招；bold 主动逼近的时间占几成；wobble 打分的随机误差。
+## rest 出招后至少、至多歇几帧才再出招；bold 主动逼近的时间占几成；wobble 打分的随机误差；
+## late 决定瞬移后最多晚几帧才按下去；slip 该瞬移时有多大机会想不起来。
 const LEVELS: Array[Dictionary] = [
-	{name = "简单", react = 26, rethink = 9, misjudge = 55.0, rest = [45, 100], bold = 0.5, wobble = 45.0},
-	{name = "普通", react = 19, rethink = 7, misjudge = 32.0, rest = [20, 55], bold = 0.62, wobble = 28.0},
-	{name = "困难", react = 14, rethink = 5, misjudge = 12.0, rest = [4, 16], bold = 0.72, wobble = 16.0},
+	{name = "简单", react = 26, rethink = 9, misjudge = 55.0, rest = [45, 100], bold = 0.5, wobble = 45.0, late = 14, slip = 0.75},
+	{name = "普通", react = 19, rethink = 7, misjudge = 32.0, rest = [20, 55], bold = 0.62, wobble = 28.0, late = 8, slip = 0.5},
+	{name = "困难", react = 14, rethink = 5, misjudge = 12.0, rest = [4, 16], bold = 0.72, wobble = 16.0, late = 3, slip = 0.2},
 ]
 const LOOK := 34         ## 往后推演几帧
 const LOOK_AIR := 70     ## 人在空中就推演到落地，最多这么多帧
@@ -32,6 +33,8 @@ var _rest := 0                    ## 还要歇几帧才能出招
 
 # 每次重新想之前算好，各种打法共用
 var _me: Fighter
+var _eager := 0.0                 ## 多想靠近对手，一局拖得越久越急
+var _haven: Pose                  ## 自己影子的位置，想不起来或不能瞬移时为空
 var _foe: Array[Pose] = []        ## 估计对手接下来每一帧的样子
 var _danger: Array[Array] = []    ## 接下来每一帧，碰到就死的区域
 var _shades: Array[Array] = []    ## 接下来每一帧，对方影子的身体
@@ -91,12 +94,16 @@ func think(duel: Duel) -> FighterInput:
 	_rest -= 1
 
 	_me = duel.fighters[team]
-	if _plan_t >= _skill.rethink and not _me.busy():
+	if _plan_t >= maxi(_skill.rethink, _plan.act_at + 1 if _plan.act == "blink" else 0) and not _me.busy():
+		_haven = duel.ghost_of(team).pose if duel.can_blink(team) and _rng.randf() >= _skill.slip else null
+		_eager = 0.35 * (1.0 + duel.frame / 300.0)
 		_foresee(duel)
 		_plan = _best_plan()
 		_plan_t = 0
 		if _plan.act in ["slash", "throw"]:
 			_rest = Pose.SLASH_LEN + _rng.randi_range(_skill.rest[0], _skill.rest[1])
+		elif _plan.act == "blink":
+			_plan.act_at = _rng.randi_range(0, _skill.late)   # 手慢，按晚了
 	var inp := _plan.input(_plan_t)
 	_plan_t += 1
 	return inp
@@ -121,6 +128,8 @@ func _options() -> Array[Plan]:
 	for m: int in [-1, 0, 1]:
 		list.append(Plan.new(m))
 		list.append(Plan.new(m, 0))
+		if _haven:
+			list.append(Plan.new(m, -1, "blink"))
 	for m: int in [-1, 1]:
 		if _me.pose.grounded:
 			list.append(Plan.new(m, 10))
@@ -139,10 +148,13 @@ func _options() -> Array[Plan]:
 ## 给一种打法打分：会死最糟，能杀对手最好，其余看离对手多远。
 func _rate(plan: Plan) -> float:
 	var twin := _me.copy()
-	var score: float = {"slash": -35.0, "dash": -18.0}.get(plan.act, 0.0)
+	var score: float = {"slash": -35.0, "dash": -18.0, "blink": -45.0}.get(plan.act, 0.0)
+	if plan.act == "blink":
+		twin.blink_to(_haven)
 	if plan.jump_at >= 0:
 		score -= 8.0
 	var cut_shade := false
+	var exposed := 0
 	var k := 0
 	while k < LOOK or (k < LOOK_AIR and not twin.pose.grounded):
 		twin.step(plan.input(k))
@@ -157,7 +169,7 @@ func _rate(plan: Plan) -> float:
 				if foe.blade().intersects(body):
 					if foe.blade_live():
 						return score - 500 + k * 8
-					score -= 5   # 站在对手刀口前
+					exposed += 1   # 站在对手刀口前
 			if p.blade_live():
 				if not foe.invincible() and p.blade().intersects(foe.body()):
 					return score + 400 - k * 6
@@ -168,7 +180,7 @@ func _rate(plan: Plan) -> float:
 			if p.throws_now():
 				score += _throw_value(p, k)
 		k += 1
-	return score - absf(Route.length(twin.pose.pos, _foe.back().pos) - _gap) * 0.35
+	return score - mini(exposed, 7) * 5 - absf(Route.length(twin.pose.pos, _foe.back().pos) - _gap) * _eager
 
 
 ## 现在扔出去打不打得中。飞得越久，对手越可能躲开。
@@ -196,8 +208,12 @@ func _foresee(duel: Duel) -> void:
 	for g in duel.ghosts:
 		if g.team == team or not g.alive:
 			continue
-		for k in mini(LOOK, g.track.size() - duel.frame):
-			var p := g.track[duel.frame + k]
+		for k in LOOK:
+			var at := duel.frame + k
+			if at >= g.track.size():   # 录像放完，站着不动
+				_shades[k].append((g.pose if duel.frame >= g.track.size() else g.track.back()).body())
+				continue
+			var p := g.track[at]
 			if p.blade_live():
 				_danger[k].append(p.blade())
 			if p.throws_now():
@@ -221,7 +237,8 @@ func _foresee_foe() -> void:
 		var moved := seen.pos - _memory[before_at].pos
 		if absf(moved.x) > Arena.SIZE.x / 2:   # 刚穿过传送门，不是真的跑了那么远
 			moved.x -= signf(moved.x) * (Arena.SIZE.x - Pose.BODY.x)
-		twin.vel = moved * 60.0 / (seen_at - before_at)
+		if moved.length() < 60:                # 再大就是瞬移，瞬移后速度是零
+			twin.vel = moved * 60.0 / (seen_at - before_at)
 	if seen.grounded:
 		twin.vel.y = 0
 	var inp := FighterInput.new()

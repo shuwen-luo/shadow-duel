@@ -6,6 +6,7 @@ const GATE := Color("7b3ff2")
 
 var duel: Duel
 var _bits: Array[Dictionary] = []
+var _streaks: Array[Dictionary] = []   ## 瞬移时从起点连到终点的线
 var _clock := 0.0
 var _flash := 0.0   ## 刚有东西穿过传送门，门会亮一下
 
@@ -18,6 +19,9 @@ func tick() -> void:
 		b.pos += b.vel / 60.0
 		b.vel = b.vel * 0.95 + Vector2(0, b.weight)
 	_bits.assign(_bits.filter(func(b: Dictionary) -> bool: return b.life > 0))
+	for l in _streaks:
+		l.life -= 0.07
+	_streaks.assign(_streaks.filter(func(l: Dictionary) -> bool: return l.life > 0))
 	queue_redraw()
 
 
@@ -30,8 +34,12 @@ func on_event(e: Array, team_color: Color) -> void:
 		"ghost_cut":
 			_burst(at - Vector2(0, 28), 18, Color(NinjaView.INK, 0.4), 240, 0, 0.6)
 			_burst(at - Vector2(0, 34), 8, Color(team_color, 0.6), 200, 2, 0.6)
-		"ghost_end":
-			_burst(at - Vector2(0, 28), 12, Color(NinjaView.INK, 0.28), 90, -2, 0.6)
+		"blink":
+			var strength := 0.4 if e[4] else 1.0
+			var from: Vector2 = e[5]
+			_streaks.append({a = from - Vector2(0, 28), b = at - Vector2(0, 28), color = Color(team_color, strength), life = 1.0})
+			_burst(from - Vector2(0, 28), 14, Color(NinjaView.INK, 0.6 * strength), 170, -3, 0.45)
+			_burst(at - Vector2(0, 28), 12, Color(team_color, strength), 240, 0, 0.4)
 		"warp":
 			_flash = 1.0
 			_burst(at, 10, Color(GATE, 0.8), 260, 0, 0.45)
@@ -53,6 +61,8 @@ func _burst(at: Vector2, n: int, c: Color, speed: float, weight: float, life: fl
 func _draw() -> void:
 	_gate(0.0)
 	_gate(Arena.SIZE.x)
+	for l in _streaks:
+		draw_line(l.a, l.b, Color(l.color, l.color.a * l.life * 0.8), 7.0 * l.life, true)
 	for b in _bits:
 		draw_circle(b.pos, b.size * clampf(b.life / b.full * 1.6, 0.0, 1.0), b.color, true, -1, true)
 	for s in duel.shurikens:
